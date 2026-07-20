@@ -11,6 +11,10 @@ enum class CaptureRequestBlock {
 
 data class AnalysisResult(
     val summary: String,
+    val foodName: String? = null,
+    val recipe: String? = null,
+    val requestId: String? = null,
+    val correlationId: String? = null,
 )
 
 fun interface PhotoAnalyzer {

@@ -6,6 +6,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+import java.util.Properties
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -13,6 +14,19 @@ plugins {
   alias(libs.plugins.jetbrains.kotlin.android)
   alias(libs.plugins.compose.compiler)
 }
+
+val localProperties =
+    Properties().apply {
+      val localPropertiesFile = rootProject.file("local.properties")
+      if (localPropertiesFile.exists()) {
+        localPropertiesFile.inputStream().use(::load)
+      }
+    }
+
+fun analysisBaseUrl(): String =
+    providers.gradleProperty("analysis.baseUrl").orNull
+        ?: localProperties.getProperty("analysis.baseUrl")
+        ?: ""
 
 android {
   namespace = "com.meta.wearable.dat.externalsampleapps.cameraaccess"
@@ -37,8 +51,14 @@ android {
   }
 
   buildTypes {
+    debug {
+      manifestPlaceholders["allow_cleartext_traffic"] = "true"
+      buildConfigField("String", "ANALYSIS_BASE_URL", "\"${analysisBaseUrl()}\"")
+    }
     release {
       isMinifyEnabled = true
+      manifestPlaceholders["allow_cleartext_traffic"] = "false"
+      buildConfigField("String", "ANALYSIS_BASE_URL", "\"\"")
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       signingConfig = signingConfigs.getByName("debug")
     }

@@ -21,6 +21,7 @@
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:label="CameraAccess"
+        android:usesCleartextTraffic="${allow_cleartext_traffic}"
         android:supportsRtl="true"
         android:theme="@style/Theme.CameraAccess">
 

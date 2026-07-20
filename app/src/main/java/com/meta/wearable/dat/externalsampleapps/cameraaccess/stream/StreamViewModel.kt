@@ -38,13 +38,19 @@ import com.meta.wearable.dat.core.selectors.DeviceSelector
 import com.meta.wearable.dat.core.session.DeviceSession
 import com.meta.wearable.dat.core.session.DeviceSessionState
 import com.meta.wearable.dat.core.types.DeviceSessionError
+import com.meta.wearable.dat.externalsampleapps.cameraaccess.BuildConfig
 import com.meta.wearable.dat.externalsampleapps.cameraaccess.R
+import com.meta.wearable.dat.externalsampleapps.cameraaccess.stream.analysis.AnalysisApi
+import com.meta.wearable.dat.externalsampleapps.cameraaccess.stream.analysis.AnalysisException
+import com.meta.wearable.dat.externalsampleapps.cameraaccess.stream.analysis.AnalysisFailureCategory
+import com.meta.wearable.dat.externalsampleapps.cameraaccess.stream.analysis.FoodAnalysisRepository
 import com.meta.wearable.dat.externalsampleapps.cameraaccess.wearables.WearablesViewModel
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -85,6 +91,7 @@ class StreamViewModel(
   private var previousDeviceSessionState: DeviceSessionState? = null
   private var presentationQueue: PresentationQueue? = null
   private var lastHandledVoiceCommandKey: String? = null
+  private var latestAnalysisRequestToken: Long = 0L
 
   fun startStream() {
     videoJob?.cancel()
@@ -381,6 +388,7 @@ class StreamViewModel(
 
   private fun startAnalysis(capturedPhoto: Bitmap) {
     analysisJob?.cancel()
+    val requestToken = ++latestAnalysisRequestToken
     analysisJob = viewModelScope.launch {
       _uiState.update {
         it.copy(
@@ -392,7 +400,12 @@ class StreamViewModel(
 
       runCatching { photoAnalyzer.analyze(capturedPhoto) }
           .onSuccess { result ->
-            Log.d(ANALYSIS_TAG, "analysis_success summary=${result.summary}")
+            if (requestToken != latestAnalysisRequestToken) {
+              return@onSuccess
+            }
+            Log.d(
+                ANALYSIS_TAG,
+                "analysis_success correlationId=${result.correlationId} requestId=${result.requestId}")
             _uiState.update {
               it.copy(
                   isAnalyzing = false,
@@ -402,15 +415,46 @@ class StreamViewModel(
             }
           }
           .onFailure { throwable ->
-            Log.e(ANALYSIS_TAG, "analysis_failed category=local message=${throwable.message}", throwable)
+            if (requestToken != latestAnalysisRequestToken || throwable is CancellationException) {
+              return@onFailure
+            }
+            val analysisException = throwable as? AnalysisException
+            val category = analysisException?.category?.name?.lowercase() ?: "local"
+            Log.e(
+                ANALYSIS_TAG,
+                "analysis_failed category=$category requestId=${analysisException?.requestId} " +
+                    "status=${analysisException?.statusCode} message=${throwable.message}",
+                throwable)
             _uiState.update {
               it.copy(
                   isAnalyzing = false,
                   pipelineState = CapturePipelineState.ANALYSIS_FAILED,
               )
             }
-            wearablesViewModel.setRecentError(getApplication<Application>().getString(R.string.analysis_failed_message))
+            wearablesViewModel.setRecentError(localizedAnalysisError(throwable))
           }
+    }
+  }
+
+  private fun localizedAnalysisError(throwable: Throwable): String {
+    val exception = throwable as? AnalysisException
+    return when (exception?.category) {
+      AnalysisFailureCategory.CONFIG ->
+          getApplication<Application>().getString(R.string.analysis_config_missing_message)
+      AnalysisFailureCategory.NETWORK,
+      AnalysisFailureCategory.TIMEOUT ->
+          getApplication<Application>().getString(R.string.analysis_network_failed_message)
+      AnalysisFailureCategory.HTTP ->
+          getApplication<Application>().getString(R.string.analysis_http_failed_message)
+      AnalysisFailureCategory.SERVER ->
+          getApplication<Application>().getString(R.string.analysis_server_failed_message)
+      AnalysisFailureCategory.INVALID_RESPONSE ->
+          getApplication<Application>().getString(R.string.analysis_invalid_response_message)
+      AnalysisFailureCategory.NOT_FOOD ->
+          getApplication<Application>().getString(R.string.analysis_not_food_message)
+      AnalysisFailureCategory.CONTRACT_VIOLATION ->
+          getApplication<Application>().getString(R.string.analysis_contract_violation_message)
+      null -> getApplication<Application>().getString(R.string.analysis_failed_message)
     }
   }
 
@@ -726,9 +770,19 @@ class StreamViewModel(
         return StreamViewModel(
             application = application,
             wearablesViewModel = wearablesViewModel,
+            photoAnalyzer = defaultPhotoAnalyzer(),
         ) as T
       }
       throw IllegalArgumentException("Unknown ViewModel class")
+    }
+
+    private fun defaultPhotoAnalyzer(): PhotoAnalyzer {
+      val baseUrl = BuildConfig.ANALYSIS_BASE_URL.trim()
+      return if (baseUrl.isBlank()) {
+        LocalPhotoAnalyzer()
+      } else {
+        FoodAnalysisRepository(AnalysisApi(baseUrl))
+      }
     }
   }
 }
