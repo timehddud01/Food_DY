@@ -24,7 +24,7 @@ DAT 캡처에 성공한 이미지를 로컬 개발망의 분석 서버로 전송
    - HTTP, JSON, multipart 의존성은 한 계층에 모아 ViewModel 테스트에서 fake로 교체한다.
    - 연결/읽기 timeout, 취소, HTTP 오류, 파싱 오류를 구분한다.
 2. 서버 주소를 안전하게 주입한다.
-   - `local.properties` 또는 Gradle 속성에서 debug `BuildConfig.ANALYSIS_BASE_URL`로 전달한다.
+   - 오직 `local.properties`의 `ANALYZE_SERVER_URL`에서 debug `BuildConfig.ANALYSIS_BASE_URL`로 전달한다.
    - 저장소에 개인 IP나 비밀값을 고정하지 않는다.
    - debug 빌드에만 지정된 로컬 HTTP 호스트를 허용하고 release는 cleartext를 허용하지 않는다.
    - `INTERNET` 권한은 유지한다.
@@ -78,7 +78,7 @@ MockWebServer 또는 동등한 fake 서버로 다음을 자동화한다.
 ## 사용자 확인 절차
 
 1. 서버를 `0.0.0.0:<port>`에서 실행하고 휴대폰이 접근할 사설 IP를 확인한다.
-2. debug `ANALYSIS_BASE_URL`을 `http://<사설-IP>:<port>/`로 설정하고 앱을 빌드한다.
+2. `local.properties`에 `ANALYZE_SERVER_URL=http://<사설-IP>:<port>/`를 설정하고 앱을 빌드한다.
 3. MockDeviceKit에 음식 이미지를 설정하고 카메라 버튼으로 촬영한다.
 4. 화면이 `촬영 중 → 촬영 완료/분석 중 → 결과` 순서로 바뀌는지 확인한다.
 5. 음식명과 조리법이 표시되고 조리법이 500자를 넘지 않는지 확인한다.

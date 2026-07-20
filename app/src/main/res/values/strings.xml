@@ -23,7 +23,7 @@
     <string name="capture_status_analysis_failed" description="Capture status when analysis failed">Photo captured, but analysis failed.</string>
     <string name="capture_status_analysis_succeeded" description="Capture status when analysis succeeded">Photo captured.</string>
     <string name="analysis_failed_message" description="Analysis failure message">The photo was captured, but analysis failed. Try analyzing again.</string>
-    <string name="analysis_config_missing_message" description="Analysis configuration missing">The analysis server address is missing. Set ANALYSIS_BASE_URL and try again.</string>
+    <string name="analysis_config_missing_message" description="Analysis configuration missing">The analysis server address is missing. Set ANALYZE_SERVER_URL and try again.</string>
     <string name="analysis_network_failed_message" description="Analysis network failure">The photo was captured, but the analysis server could not be reached. Check the server address and network, then try again.</string>
     <string name="analysis_http_failed_message" description="Analysis HTTP 4xx failure">The analysis request could not be processed by the server.</string>
     <string name="analysis_server_failed_message" description="Analysis HTTP 5xx failure">The server could not analyze the photo. Try analyzing again shortly.</string>

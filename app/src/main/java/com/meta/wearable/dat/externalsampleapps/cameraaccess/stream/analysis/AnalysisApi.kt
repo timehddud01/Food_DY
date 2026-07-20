@@ -232,7 +232,7 @@ class AnalysisApi(
     if (trimmed.isBlank()) {
       throw AnalysisException(
           category = AnalysisFailureCategory.CONFIG,
-          message = "ANALYSIS_BASE_URL is empty.",
+          message = "ANALYZE_SERVER_URL is empty.",
       )
     }
     val normalized = if (trimmed.endsWith("/")) trimmed else "$trimmed/"

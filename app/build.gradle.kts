@@ -24,8 +24,7 @@ val localProperties =
     }
 
 fun analysisBaseUrl(): String =
-    providers.gradleProperty("analysis.baseUrl").orNull
-        ?: localProperties.getProperty("analysis.baseUrl")
+    localProperties.getProperty("ANALYZE_SERVER_URL")
         ?: ""
 
 android {
