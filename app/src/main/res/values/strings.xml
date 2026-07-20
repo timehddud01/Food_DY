@@ -37,6 +37,8 @@
     <string name="voice_heard_message" description="Voice status after a final transcript was heard">Voice command heard.</string>
     <string name="voice_permission_denied_message" description="Voice message when the microphone permission is denied">Microphone permission is unavailable, so voice commands are off. The camera button still works.</string>
     <string name="voice_terminal_error_message" description="Voice message when speech recognition could not be started">Voice recognition could not start. Check the microphone state and try again.</string>
+    <string name="tts_failed_message" description="Voice message when speech playback fails">Voice playback failed. The analysis text is still shown on screen.</string>
+    <string name="tts_not_supported_message" description="Voice message when speech playback is unavailable">Voice playback is unavailable on this device. The analysis text is still shown on screen.</string>
 
     <string name="camera_access_icon_description" description="Camera Access icon description">Camera Access icon</string>
     <string name="non_stream_screen_description" description="Non stream screen description">Tap the Start streaming button to stream video from your glasses or use the camera button to take a photo from your glasses.</string>

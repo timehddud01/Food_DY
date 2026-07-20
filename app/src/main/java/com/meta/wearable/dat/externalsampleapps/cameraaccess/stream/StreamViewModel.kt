@@ -57,11 +57,24 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+private typealias SpeechOutputControllerFactory =
+    (Application, TextToSpeechController.Listener) -> SpeechOutputController
+private typealias AudioPermissionChecker = (Application) -> Boolean
+
 @SuppressLint("AutoCloseableUse")
 class StreamViewModel(
     application: Application,
     private val wearablesViewModel: WearablesViewModel,
     private val photoAnalyzer: PhotoAnalyzer = LocalPhotoAnalyzer(),
+    private val speechOutputControllerFactory: SpeechOutputControllerFactory =
+        { app, listener -> TextToSpeechController(app, listener) },
+    private val audioPermissionChecker: AudioPermissionChecker =
+        { app ->
+          ContextCompat.checkSelfPermission(
+              app,
+              android.Manifest.permission.RECORD_AUDIO,
+          ) == PackageManager.PERMISSION_GRANTED
+        },
 ) : AndroidViewModel(application) {
 
   companion object {
@@ -88,10 +101,12 @@ class StreamViewModel(
   private var analysisJob: Job? = null
   private var stream: Stream? = null
   private var speechRecognizerController: SpeechRecognizerController? = null
+  private var speechOutputController: SpeechOutputController? = null
   private var previousDeviceSessionState: DeviceSessionState? = null
   private var presentationQueue: PresentationQueue? = null
   private var lastHandledVoiceCommandKey: String? = null
   private var latestAnalysisRequestToken: Long = 0L
+  private val voiceOrchestrationStateMachine = VoiceOrchestrationStateMachine()
 
   fun startStream() {
     videoJob?.cancel()
@@ -105,6 +120,9 @@ class StreamViewModel(
     presentationQueue = null
     previousDeviceSessionState = null
     stopVoiceRecognition(destroy = true)
+    stopSpeechOutput(shutdown = true)
+    voiceOrchestrationStateMachine.reset()
+    syncInteractionPhase()
     lastHandledVoiceCommandKey = null
 
     val queue =
@@ -181,6 +199,9 @@ class StreamViewModel(
                       handleStreamingReady()
                     } else if (streamState != StreamState.STARTING) {
                       stopVoiceRecognition()
+                      stopSpeechOutput()
+                      voiceOrchestrationStateMachine.reset()
+                      syncInteractionPhase()
                     }
                     if (wasActive && isTerminated) {
                       cancelActiveOperations()
@@ -214,9 +235,15 @@ class StreamViewModel(
         } else if (currentState == DeviceSessionState.PAUSED) {
           Log.d(TAG, "Session paused and stream stays alive")
           stopVoiceRecognition()
+          stopSpeechOutput()
+          voiceOrchestrationStateMachine.reset()
+          syncInteractionPhase()
         } else if (currentState == DeviceSessionState.STOPPED) {
           cancelActiveOperations()
           stopVoiceRecognition(destroy = true)
+          stopSpeechOutput(shutdown = true)
+          voiceOrchestrationStateMachine.reset()
+          syncInteractionPhase()
         }
       }
     }
@@ -224,6 +251,7 @@ class StreamViewModel(
 
   fun stopStream() {
     stopVoiceRecognition(destroy = true)
+    stopSpeechOutput(shutdown = true)
     cancelActiveOperations()
     videoJob?.cancel()
     videoJob = null
@@ -237,6 +265,8 @@ class StreamViewModel(
     sessionStateJob = null
     presentationQueue?.stop()
     presentationQueue = null
+    voiceOrchestrationStateMachine.reset()
+    syncInteractionPhase()
     _uiState.update { INITIAL_STATE }
     stream?.stop()
     stream = null
@@ -413,6 +443,7 @@ class StreamViewModel(
                   analysisSummary = result.summary,
               )
             }
+            speakAnalysisSummary(result.summary)
           }
           .onFailure { throwable ->
             if (requestToken != latestAnalysisRequestToken || throwable is CancellationException) {
@@ -467,6 +498,9 @@ class StreamViewModel(
   }
 
   private fun handleStreamingReady() {
+    if (_uiState.value.interactionPhase == InteractionPhase.SPEAKING) {
+      return
+    }
     if (hasAudioPermission()) {
       startVoiceRecognition()
     } else {
@@ -483,10 +517,7 @@ class StreamViewModel(
   }
 
   private fun hasAudioPermission(): Boolean =
-      ContextCompat.checkSelfPermission(
-          getApplication(),
-          android.Manifest.permission.RECORD_AUDIO,
-      ) == PackageManager.PERMISSION_GRANTED
+      audioPermissionChecker(getApplication())
 
   private fun getSpeechRecognizerController(): SpeechRecognizerController =
       speechRecognizerController
@@ -500,6 +531,7 @@ class StreamViewModel(
           Log.d(VOICE_TAG, "stt_started session=$sessionId")
           _uiState.update {
             it.copy(
+                interactionPhase = InteractionPhase.IDLE,
                 voiceRecognitionState = VoiceRecognitionState.LISTENING,
                 voiceStatusMessage =
                     getApplication<Application>().getString(R.string.voice_listening_message),
@@ -569,6 +601,9 @@ class StreamViewModel(
     if (_uiState.value.streamState != StreamState.STREAMING) {
       return
     }
+    if (_uiState.value.interactionPhase == InteractionPhase.SPEAKING) {
+      return
+    }
     if (!hasAudioPermission()) {
       return
     }
@@ -582,7 +617,11 @@ class StreamViewModel(
   }
 
   private fun restartVoiceRecognition() {
-    if (_uiState.value.streamState != StreamState.STREAMING || !hasAudioPermission()) {
+    if (
+        _uiState.value.streamState != StreamState.STREAMING ||
+            !hasAudioPermission() ||
+            _uiState.value.interactionPhase == InteractionPhase.SPEAKING
+    ) {
       return
     }
     getSpeechRecognizerController().restartListening()
@@ -608,6 +647,10 @@ class StreamViewModel(
 
   @VisibleForTesting
   internal fun handleVoiceFinalResult(sessionId: Long, transcript: String) {
+    if (voiceOrchestrationStateMachine.shouldIgnoreVoiceCommand()) {
+      Log.d(VOICE_TAG, "voice_command_ignored phase=speaking session=$sessionId")
+      return
+    }
     val normalized = VoiceCommandMatcher.normalize(transcript)
     val dedupeKey = VoiceCommandMatcher.dedupeKey(sessionId, transcript)
     _uiState.update {
@@ -633,6 +676,87 @@ class StreamViewModel(
     Log.d(VOICE_TAG, "command_matched session=$sessionId normalized=$normalized")
     requestCapture(CaptureTrigger.VOICE)
     restartVoiceRecognition()
+  }
+
+  private fun speakAnalysisSummary(summary: String) {
+    if (summary.isBlank()) {
+      return
+    }
+
+    if (voiceOrchestrationStateMachine.onAnalysisSucceeded() ==
+        VoiceOrchestrationAction.SUSPEND_STT_AND_SPEAK) {
+      Log.d(VOICE_TAG, "stt_suspended reason=tts")
+      syncInteractionPhase()
+      stopVoiceRecognition()
+      getSpeechOutputController().speak(summary)
+    }
+  }
+
+  private fun getSpeechOutputController(): SpeechOutputController =
+      speechOutputController
+          ?: speechOutputControllerFactory(getApplication(), createTtsListener()).also {
+            speechOutputController = it
+          }
+
+  private fun createTtsListener(): TextToSpeechController.Listener =
+      object : TextToSpeechController.Listener {
+        override fun onReady(languageTag: String) = Unit
+
+        override fun onStarted(utteranceId: String) {
+          Log.d(VOICE_TAG, "tts_started utteranceId=$utteranceId")
+        }
+
+        override fun onCompleted(utteranceId: String) {
+          Log.d(VOICE_TAG, "tts_completed utteranceId=$utteranceId")
+          finishSpeechPlayback(resumeReason = "tts_done")
+        }
+
+        override fun onFailed(category: TtsFailureCategory) {
+          Log.e(VOICE_TAG, "tts_failed category=${category.name.lowercase()}")
+          wearablesViewModel.setRecentError(
+              getApplication<Application>().getString(R.string.tts_failed_message))
+          finishSpeechPlayback(resumeReason = "tts_failed")
+        }
+
+        override fun onUnsupported() {
+          Log.e(VOICE_TAG, "tts_failed category=language")
+          wearablesViewModel.setRecentError(
+              getApplication<Application>().getString(R.string.tts_not_supported_message))
+          finishSpeechPlayback(resumeReason = "tts_unsupported")
+        }
+      }
+
+  private fun finishSpeechPlayback(resumeReason: String) {
+    val action =
+        voiceOrchestrationStateMachine.onSpeechPlaybackEnded(
+            streamState = _uiState.value.streamState,
+            sessionState = previousDeviceSessionState,
+            hasAudioPermission = hasAudioPermission(),
+        )
+    syncInteractionPhase()
+    if (action == VoiceOrchestrationAction.RESUME_STT) {
+      Log.d(VOICE_TAG, "stt_resumed reason=$resumeReason")
+      startVoiceRecognition()
+    } else {
+      Log.w(
+          VOICE_TAG,
+          "stt_not_resumed streamState=${_uiState.value.streamState} " +
+              "sessionState=$previousDeviceSessionState")
+    }
+  }
+
+  private fun stopSpeechOutput(shutdown: Boolean = false) {
+    val controller = speechOutputController ?: return
+    if (shutdown) {
+      controller.shutdown()
+      speechOutputController = null
+    } else {
+      controller.stop()
+    }
+  }
+
+  private fun syncInteractionPhase() {
+    _uiState.update { it.copy(interactionPhase = voiceOrchestrationStateMachine.interactionPhase) }
   }
 
   private fun speechErrorCategory(errorCode: Int): String =
@@ -755,6 +879,7 @@ class StreamViewModel(
   override fun onCleared() {
     super.onCleared()
     stopVoiceRecognition(destroy = true)
+    stopSpeechOutput(shutdown = true)
     stopStream()
     session?.stop()
     session = null
@@ -784,5 +909,14 @@ class StreamViewModel(
         FoodAnalysisRepository(AnalysisApi(baseUrl))
       }
     }
+  }
+
+  @VisibleForTesting
+  internal fun seedVoiceEnvironmentForTest(
+      streamState: StreamState,
+      sessionState: DeviceSessionState = DeviceSessionState.STARTED,
+  ) {
+    previousDeviceSessionState = sessionState
+    _uiState.update { it.copy(streamState = streamState) }
   }
 }

@@ -48,6 +48,7 @@ data class StreamUiState(
     val lastCaptureTrigger: CaptureTrigger? = null,
     val pipelineState: CapturePipelineState = CapturePipelineState.IDLE,
     val analysisSummary: String? = null,
+    val interactionPhase: InteractionPhase = InteractionPhase.IDLE,
     val voiceRecognitionState: VoiceRecognitionState = VoiceRecognitionState.IDLE,
     val voiceTranscript: String? = null,
     val voiceStatusMessage: String? = null,

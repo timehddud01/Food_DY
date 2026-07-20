@@ -32,6 +32,7 @@ class SpeechRecognizerController(
   private var isDestroyed = false
   private var ignoreCallbacks = false
   private var isListening = false
+  private val restartRunnable = Runnable { if (!isDestroyed) startListening() }
 
   fun startListening() {
     if (isDestroyed) {
@@ -41,6 +42,7 @@ class SpeechRecognizerController(
       if (isDestroyed || isListening) {
         return@post
       }
+      mainHandler.removeCallbacks(restartRunnable)
       if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
         listener.onTerminalError(currentSessionId, SpeechRecognizer.ERROR_CLIENT)
         return@post
@@ -71,14 +73,8 @@ class SpeechRecognizerController(
       ignoreCallbacks = true
       isListening = false
       recognizer?.cancel()
-      mainHandler.postDelayed(
-          {
-            if (!isDestroyed) {
-              startListening()
-            }
-          },
-          RESTART_DELAY_MS,
-      )
+      mainHandler.removeCallbacks(restartRunnable)
+      mainHandler.postDelayed(restartRunnable, RESTART_DELAY_MS)
     }
   }
 
@@ -86,6 +82,7 @@ class SpeechRecognizerController(
     mainHandler.post {
       ignoreCallbacks = true
       isListening = false
+      mainHandler.removeCallbacks(restartRunnable)
       recognizer?.cancel()
     }
   }
@@ -95,6 +92,7 @@ class SpeechRecognizerController(
       isDestroyed = true
       ignoreCallbacks = true
       isListening = false
+      mainHandler.removeCallbacks(restartRunnable)
       recognizer?.cancel()
       recognizer?.destroy()
       recognizer = null
